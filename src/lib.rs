@@ -63,27 +63,24 @@ use util::*;
 /// let a: [u8; 0] = [];
 /// assert!(partition_points(&a, |&x| x.is_multiple_of(2)).next().is_none());
 /// ```
-#[must_use]
 pub fn partition_points<T, F: FnMut(&T) -> K, K: Eq>(
 	s: &[T],
 	mut k: F,
 ) -> impl FusedIterator<Item = usize> {
 	// start index of current partition
 	successors(Some(0), move |&cur_part_start: &usize| {
-		if cur_part_start < s.len() {
-			let target = k(&s[cur_part_start]);
-			// if `s` isn't uniquely-partitioned then `run_len != occurrences`,
-			// so this name is never misleading
-			let run_len = s[cur_part_start + 1..].partition_point(|x| k(x) == target) + 1;
-			#[cfg(debug_assertions)]
-			let next_part_start = cur_part_start.strict_add(run_len);
-			#[cfg(not(debug_assertions))]
-			// SAFETY: TO-DO
-			let next_part_start = unsafe { cur_part_start.unchecked_add(run_len) };
-			Some(next_part_start)
-		} else {
-			None
-		}
+		let target = k(s.get(cur_part_start)?);
+		// if `s` isn't uniquely-partitioned then `run_len != occurrences`,
+		// so this name is never misleading
+		#[expect(clippy::arithmetic_side_effects, reason = "if `i<l` then `i+1<=MAX`")]
+		#[expect(clippy::indexing_slicing, reason = "")]
+		let run_len = s[cur_part_start + 1..].partition_point(|x| k(x) == target) + 1;
+		#[cfg(debug_assertions)]
+		let next_part_start = cur_part_start.strict_add(run_len);
+		#[cfg(not(debug_assertions))]
+		// SAFETY: TO-DO
+		let next_part_start = unsafe { cur_part_start.unchecked_add(run_len) };
+		Some(next_part_start)
 	})
 	.skip(1)
 }
@@ -135,7 +132,13 @@ pub fn partition_points<T, F: FnMut(&T) -> K, K: Eq>(
 pub fn partitions<T, F: FnMut(&T) -> K, K: Eq>(s: &[T], k: F) -> impl FusedIterator<Item = &[T]> {
 	let mut cur_part_start = 0;
 	partition_points(s, k).map(move |next_part_start| {
-		let t = &s[cur_part_start..next_part_start];
+		#[cfg(debug_assertions)]
+		let t = s
+			.get(cur_part_start..next_part_start)
+			.unwrap_or_else(|| unreachable!());
+		#[cfg(not(debug_assertions))]
+		// SAFETY: duh
+		let t = unsafe { s.get_unchecked(cur_part_start..next_part_start) };
 		cur_part_start = next_part_start;
 		t
 	})
@@ -195,10 +198,14 @@ pub const fn partition_points_arr<const N: usize>(s: &[u8]) -> [usize; N] {
 	let mut p = [0; N];
 	let mut cur_part_start = 0;
 	let mut i = 0;
+	// `get` is non-const here
+	//while let Some(target) = *(s.get(cur_part_start)) {
 	while cur_part_start < s.len() {
+		#[expect(clippy::indexing_slicing, reason = "")]
 		let target = s[cur_part_start];
 		// inlined `binary_search_by`
 		// https://github.com/rust-lang/rust/blob/7b25457166468840db16998f507296675f0e07a0/library/core/src/slice/mod.rs#L2970-L3022
+		#[expect(clippy::arithmetic_side_effects, clippy::indexing_slicing, reason = "")]
 		let run_len = {
 			let mut size = s.len() - cur_part_start;
 			debug_assert!(size != 0);
@@ -224,9 +231,14 @@ pub const fn partition_points_arr<const N: usize>(s: &[u8]) -> [usize; N] {
 		#[cfg(not(debug_assertions))]
 		// SAFETY: TO-DO
 		let next_part_start = unsafe { cur_part_start.unchecked_add(run_len) };
-		// WARN: OOB!
-		p[i] = next_part_start;
-		i += 1;
+		#[allow(clippy::indexing_slicing, reason = "intended panic!")]
+		{
+			p[i] = next_part_start;
+		};
+		#[expect(clippy::arithmetic_side_effects, reason = "")]
+		{
+			i += 1;
+		};
 		cur_part_start = next_part_start;
 	}
 	p
@@ -260,6 +272,8 @@ If not, then we'll need `num_integer`
 /// ```
 #[must_use = "`Add` between ints is `must_use`"]
 pub fn sum(s: &[u8]) -> usize {
+	#[allow(clippy::arithmetic_side_effects, reason = "")]
+	#[allow(clippy::indexing_slicing, reason = "p is always non-empty")]
 	partitions(s, |&x| x).fold(0, |a: usize, p| a + (p[0] as usize) * p.len())
 }
 
@@ -284,6 +298,7 @@ pub fn sum(s: &[u8]) -> usize {
 #[must_use = "this returns the result of the operation, without modifying the original"]
 pub fn wrapping_sum(s: &[u8]) -> usize {
 	partitions(s, |&x| x).fold(0, |a, p| {
+		#[allow(clippy::indexing_slicing, reason = "p is always non-empty")]
 		a.wrapping_add((p[0] as usize).wrapping_mul(p.len()))
 	})
 }
@@ -309,6 +324,7 @@ pub fn wrapping_sum(s: &[u8]) -> usize {
 #[must_use = "this returns the result of the operation, without modifying the original"]
 pub fn checked_sum(s: &[u8]) -> Option<usize> {
 	let mut acc: usize = 0;
+	#[allow(clippy::indexing_slicing, reason = "p is always non-empty")]
 	for p in partitions(s, |&x| x) {
 		acc = acc.checked_add((p[0] as usize).checked_mul(p.len())?)?;
 	}
@@ -362,6 +378,8 @@ pub fn strict_sum(s: &[u8]) -> usize {
 /// ```
 #[must_use = "`Mul` between ints is `must_use`"]
 pub fn product(s: &[u8]) -> usize {
+	#[allow(clippy::arithmetic_side_effects, reason = "")]
+	#[allow(clippy::indexing_slicing, reason = "p is always non-empty")]
 	partitions(s, |&x| x).fold(1, |a: usize, p| a * pow(p[0], p.len()))
 }
 
@@ -385,6 +403,7 @@ pub fn product(s: &[u8]) -> usize {
 pub fn xor(s: &[u8]) -> u8 {
 	#[expect(clippy::cast_possible_truncation, reason = "false positive")]
 	#[expect(clippy::arithmetic_side_effects, reason = "false positive")]
+	#[allow(clippy::indexing_slicing, reason = "p is always non-empty")]
 	partitions(s, |&x| x).fold(0, |a, p| a ^ ((p.len() & 1) as u8 * p[0]))
 }
 
@@ -435,10 +454,7 @@ pub fn fsum_s(s: &[f64]) -> f64 {
 		debug_assert!(s.first().is_infinite());
 		debug_assert!(s.last().is_infinite());
 		// opposite `inf`s
-		#[expect(clippy::float_cmp, reason = "ULP is irrelevant")]
-		{
-			debug_assert_ne!(s.first(), s.last());
-		}
+		debug_assert_ne!(s.first(), s.last());
 		// short-circuit
 		return f64::NAN;
 	}
@@ -480,10 +496,7 @@ pub fn fsum_s(s: &[f64]) -> f64 {
 				assert!(old_acc.is_infinite());
 				assert!(v.is_infinite());
 				// opposite `inf`s
-				#[expect(clippy::float_cmp, reason = "ULP is irrelevant")]
-				{
-					assert_ne!(old_acc, v);
-				}
+				assert_ne!(old_acc, v);
 			}
 			break;
 		}
